@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { pool } = require('../config/database');
 const { getAccountTypeName } = require('../utils/helpers');
 const { writeAuditLog } = require('../services/audit');
+const { recordMemberLogin } = require('../services/loginLog');
 const { normalizeEmail, isValidEmail } = require('../utils/email');
 const { sendPasswordResetEmail } = require('../services/mailer');
 const { validateNewPassword, matchesStoredPassword, SAME_AS_CURRENT_ERROR } = require('../utils/passwordPolicy');
@@ -131,6 +132,10 @@ router.post('/login', async (req, res) => {
         else resolve();
       });
     });
+
+    // After the session is saved, so only a login that actually succeeded is recorded.
+    // recordMemberLogin never throws; a log failure must not fail the login.
+    await recordMemberLogin({ uid: user.uid, ipAddress: req.ip, userAgent: req.headers?.['user-agent'] });
 
     res.json({
       success: true,
