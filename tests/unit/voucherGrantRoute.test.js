@@ -84,7 +84,10 @@ function loadVoucherManagementRouter(options = {}) {
     },
     [path.join(repoRoot, 'config', 'database.js')]: {
       pool: {
-        query: async () => queryResults.shift() || [[]],
+        query: async (sql) => {
+          if (options.callLog) options.callLog.push(`query:${String(sql).trim().split(/\s+/).slice(0, 2).join(' ')}`);
+          return queryResults.shift() || [[]];
+        },
         getConnection: async () => ({}),
       },
     },
@@ -93,6 +96,10 @@ function loadVoucherManagementRouter(options = {}) {
       UNUSED_VOUCHER_EXPIRY_MONTHS: { 10: 2 },
       buildVoucherExpiryLabel: () => 'Active',
       createManualVoucherAvailment: async () => ({}),
+      expireDueVouchers: options.expireDueVouchers || (async () => {
+        if (options.callLog) options.callLog.push('expireDueVouchers');
+        return 0;
+      }),
       getVoucherExpiryMode: () => 'unused',
       resolveVoucherSources: async () => new Map(),
       getVoucherAvailmentById: async () => ({}),
@@ -182,6 +189,37 @@ test('voucher list loads granted vouchers when manual availment schema is not re
   assert.equal(res.body.vouchers[0].id, 101);
   assert.equal(res.body.vouchers[0].username, 'member001');
   assert.equal(res.body.counts.active, 1);
+});
+
+test('voucher list expires past-date vouchers before it counts or lists them', async () => {
+  // Voucher Management showed past-date vouchers as Active because only the member's own
+  // vouchers page ran the expiry update. The admin list must run it first, every time.
+  const callLog = [];
+  const router = loadVoucherManagementRouter({ callLog });
+  const handlers = getMatchingHandlers(router, 'get', '/');
+  const res = createResponse();
+
+  await runHandlers(handlers, { query: { page: '1', status: 'all' }, session: { adminid: 1, rights: 1 } }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(callLog.filter((c) => c === 'expireDueVouchers').length, 1);
+  assert.equal(callLog[0], 'expireDueVouchers', `expiry must run before any list query, got ${callLog.join(', ')}`);
+});
+
+test('voucher list fails loudly (500) when the expiry update fails, never shows stale statuses as fresh', async () => {
+  const router = loadVoucherManagementRouter({
+    expireDueVouchers: async () => { throw new Error('lock wait timeout'); },
+  });
+  const handlers = getMatchingHandlers(router, 'get', '/');
+  const res = createResponse();
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    await runHandlers(handlers, { query: { page: '1', status: 'all' }, session: { adminid: 1, rights: 1 } }, res);
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(res.statusCode, 500);
 });
 
 test('voucher grant candidates still load when full voucher ledger schema is not ready', async () => {

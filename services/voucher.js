@@ -451,23 +451,43 @@ async function issuePackageVoucher(conn, uid, packageType, options = {}) {
 }
 
 /**
- * Get all vouchers for a member
+ * Mark Active vouchers whose governing date has passed as Expired (status 1 -> 2).
+ * A voucher has two clocks: expiry_date while unused, use_expires_at after first use.
+ * Spending already checks the date itself, so this only keeps the stored status honest
+ * for every screen that reads it (Voucher Management showed past-date vouchers as Active
+ * because only the member's own vouchers page ran this). Idempotent: the status = 1
+ * predicate makes a re-run, or two runs at once, a no-op. Pass { uid } to limit it to one
+ * member. Returns how many vouchers it expired.
  */
-async function getVouchers(uid) {
-  await ensureVoucherTable();
-
-  await pool.query(
+async function expireDueVouchers({ uid } = {}) {
+  const params = [];
+  let uidFilter = '';
+  if (uid !== undefined) {
+    uidFilter = 'AND uid = ?';
+    params.push(uid);
+  }
+  const [result] = await pool.query(
     `UPDATE voucherstab
         SET status = 2
-      WHERE uid = ?
-        AND status = 1
+      WHERE status = 1
+        ${uidFilter}
         AND (
           (first_used_at IS NULL AND expiry_date < NOW())
           OR
           (first_used_at IS NOT NULL AND use_expires_at IS NOT NULL AND use_expires_at < NOW())
         )`,
-    [uid]
+    params
   );
+  return Number(result?.affectedRows || 0);
+}
+
+/**
+ * Get all vouchers for a member
+ */
+async function getVouchers(uid) {
+  await ensureVoucherTable();
+
+  await expireDueVouchers({ uid });
 
   const [rows] = await pool.query(
     `SELECT id, uid, package_type, voucher_amount, remaining_balance,
@@ -1533,16 +1553,7 @@ async function updateManualVoucherAvailment({
 async function getAllVouchers(page = 1, perPage = 30) {
   await ensureVoucherTable();
 
-  await pool.query(
-    `UPDATE voucherstab
-        SET status = 2
-      WHERE status = 1
-        AND (
-          (first_used_at IS NULL AND expiry_date < NOW())
-          OR
-          (first_used_at IS NOT NULL AND use_expires_at IS NOT NULL AND use_expires_at < NOW())
-        )`
-  );
+  await expireDueVouchers();
 
   const offset = (page - 1) * perPage;
 
@@ -1973,6 +1984,7 @@ module.exports = {
   isEligibleForPackageVoucher,
   issuePackageVoucher,
   getVouchers,
+  expireDueVouchers,
   redeemVoucher,
   getVoucherTransactions,
   getAllVouchers,

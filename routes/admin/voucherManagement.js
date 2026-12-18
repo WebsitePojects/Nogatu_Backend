@@ -7,6 +7,7 @@ const { getAccountTypeName } = require('../../utils/helpers');
 const {
   buildVoucherExpiryLabel,
   createManualVoucherAvailment,
+  expireDueVouchers,
   getVoucherExpiryMode,
   getVoucherAvailmentById,
   getVoucherAvailments,
@@ -79,6 +80,8 @@ function getVoucherTransactionType(row) {
 router.get('/', adminAuth, adminRights([1, 2, 3]), async (req, res) => {
   try {
     await ensureVoucherListTables();
+    // Before counting or listing, so the Expired tab and every row show the real status.
+    await expireDueVouchers();
 
     const page = Math.max(1, Number(req.query.page) || 1);
     const perPage = 30;
