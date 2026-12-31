@@ -15,6 +15,7 @@ const { writeAuditLog } = require('../../services/audit');
 const { resolveTin, isValidTin } = require('../../utils/tin');
 const { normalizePayoutStorageValue, resolvePayoutOption, listPayoutOptions } = require('../../services/payoutOptions');
 const { SCHEMA_REQUIREMENTS, assertSchemaRequirements } = require('../../services/schemaReadiness');
+const { listDormantAccounts } = require('../../services/dormantAccounts');
 
 const PACKAGE_MAP = {
   10: 'Bronze',
@@ -196,6 +197,25 @@ router.get('/', adminAuth, adminRights([1, 3]), async (req, res) => {
   } catch (err) {
     console.error('[Admin Accounts] List error:', err);
     res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * GET /api/admin/accounts/dormant?search=&page=&perPage=
+ * Accounts with no qualifying activity in 6 months. Read-only. Must stay above GET /:uid.
+ */
+router.get('/dormant', adminAuth, adminRights([1, 3]), async (req, res) => {
+  try {
+    const result = await listDormantAccounts({
+      search: req.query.search,
+      page: req.query.page,
+      perPage: req.query.perPage,
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    if (err?.status === 400) return res.status(400).json({ error: err.message });
+    console.error('[Admin Accounts] Dormant list error:', err?.code || err?.message);
+    return res.status(500).json({ error: 'Internal server error' });
   }
 });
 
